@@ -1,3 +1,4 @@
+import { classificationRows } from "./classifications";
 import { GamesDatabase } from "@/api/lib/types";
 import { LoaderCircle } from "lucide-react";
 
@@ -10,16 +11,7 @@ type LoadingProgress = {
 };
 
 export default function ReviewLoadingSidebar({ game, ...loading }: { game: GamesDatabase } & LoadingProgress) {
-    const rows = [
-        { name: "Inhumane", color: "text-(--brilliant)", available: false },
-        { name: "Exceptional", color: "text-(--accent-blue)", available: true },
-        { name: "Best", color: "text-(--success)", available: true },
-        { name: "Precise", color: "text-orange-500", available: true },
-        { name: "Good", color: "text-(--text-secondary)", available: true },
-        { name: "Confusing", color: "text-(--warning)", available: true },
-        { name: "Incorrect", color: "text-orange-500", available: true },
-        { name: "Throw", color: "text-(--danger)", available: true },
-    ];
+
 
     return (
         <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-5 py-4" aria-busy="true">
@@ -50,12 +42,12 @@ export default function ReviewLoadingSidebar({ game, ...loading }: { game: Games
                     <span className="text-center text-[10px] font-semibold uppercase tracking-[0.14em] text-(--text-muted)">Move Quality</span>
                     <span className="truncate text-right">{game.black_username}</span>
                 </div>
-                {rows.map(({ name, color, available }) => (
+                {classificationRows.map(({ key, name, color }) => (
                     <div key={name} className="grid grid-cols-[1fr_1.4fr_1fr] items-center px-4 py-2.5">
-                        {available ? <LoadingBlock className="h-4 w-6" /> : <span className="text-sm font-semibold">--</span>}
+                        {key ? <LoadingBlock className="h-4 w-6" /> : <span className="text-sm font-semibold">--</span>}
                         <span className={`text-center text-[14px] font-semibold tracking-[0.12em] ${color}`}>{name}</span>
                         <span className="flex justify-end">
-                            {available ? <LoadingBlock className="h-4 w-6" /> : <span className="text-sm font-semibold">--</span>}
+                            {key ? <LoadingBlock className="h-4 w-6" /> : <span className="text-sm font-semibold">--</span>}
                         </span>
                     </div>
                 ))}

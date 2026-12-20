@@ -11,6 +11,7 @@ import { CustomChessBoard } from "@/src/lib/chess-board-helpers";
 import { DEFAULT_FEN, pieceTypes } from "@/src/lib/constants";
 import { AnalyzedOutput } from "@/src/lib/services/types";
 import ReviewLoadingSidebar from "./ReviewLoading";
+import { classificationRows } from "./classifications";
 const FIRST_ANIMATION = true;
 
 export default function Review({ game, perspective, pfp_url, move }: { game: GamesDatabase, perspective: string, pfp_url: string, move: number }) {
@@ -72,22 +73,25 @@ export default function Review({ game, perspective, pfp_url, move }: { game: Gam
             : {}),
     };
     useEffect(() => {
-        const worker = createStockfishWorker()
-        const analyze = async () => {
-            const res = await EvaluateGame({ worker, history, setLoadingAnim, onMoveChange: setAnalysisFrame })
-                .finally(() => {
-                    setLoadingAnim(DEFAULT_FEN)
-                    setIsAnalyzing(false);
+        const worker = createStockfishWorker();
+        const controller = new AbortController();
+        queueMicrotask(() => {
+            if (controller.signal.aborted) return;
+            setIsAnalyzing(true);
+            setAnalysisError(null);
+            setAnalyzed(null);
+            setAnalysisFrame(null);
+            void EvaluateGame({ worker, history, setLoadingAnim, onMoveChange: setAnalysisFrame, signal: controller.signal })
+                .then(result => { if (!controller.signal.aborted) setAnalyzed(result); })
+                .catch(() => {
+                    if (!controller.signal.aborted) setAnalysisError("Analysis could not finish. Please reload to try again.");
                 })
-            if (!res) {
-                setAnalysisError("Something broke with stockfish... please reload.")
-            }
-            setAnalyzed(res);
-        }
-        void analyze();
-        return () => {
-            worker.terminate();
-        };
+                .finally(() => {
+                    worker.terminate();
+                    if (!controller.signal.aborted) { setLoadingAnim(DEFAULT_FEN); setIsAnalyzing(false); }
+                });
+        });
+        return () => { controller.abort(); worker.terminate(); };
     }, [history]);
 
     const [side, setSide] = useState<"black" | "white">(game.black_username === perspective ? "black" : "white")
@@ -288,7 +292,7 @@ export default function Review({ game, perspective, pfp_url, move }: { game: Gam
                                     </div>
 
                                     <p className="text-3xl font-semibold">
-                                        {analyzed?.whiteAccuracy}
+                                        {analyzed?.whiteAccuracy ?? "--"}
                                     </p>
 
                                     <div className="w-full h-1.5 rounded-full bg-(--bg-tertiary) overflow-hidden">
@@ -309,7 +313,7 @@ export default function Review({ game, perspective, pfp_url, move }: { game: Gam
                                     </div>
 
                                     <p className="text-3xl font-semibold">
-                                        {analyzed?.blackAccuracy}
+                                        {analyzed?.blackAccuracy ?? "--"}
                                     </p>
 
                                     <div className="w-full h-1.5 rounded-full bg-(--bg-tertiary) overflow-hidden">
@@ -339,120 +343,13 @@ export default function Review({ game, perspective, pfp_url, move }: { game: Gam
                                 </div>
 
 
-                                <div className="grid grid-cols-[1fr_1.4fr_1fr] items-center px-4 py-2.5">
-                                    <span className="text-sm font-semibold">
-                                        --
-                                    </span>
-
-                                    <span className="text-[14px] tracking-[0.12em] text-center font-semibold text-(--brilliant)">
-                                        Inhumane
-                                    </span>
-
-                                    <span className="text-sm font-semibold text-right">
-                                        --
-                                    </span>
-                                </div>
-
-
-                                <div className="grid grid-cols-[1fr_1.4fr_1fr] items-center px-4 py-2.5">
-                                    <span className="text-sm font-semibold">
-                                        {analyzed?.whiteClassifications.exceptional}
-                                    </span>
-
-                                    <span className="text-[14px] tracking-[0.12em] text-center font-semibold text-(--accent-blue)">
-                                        Exceptional
-                                    </span>
-
-                                    <span className="text-sm font-semibold text-right">
-                                        {analyzed?.blackClassifications.exceptional}
-
-                                    </span>
-                                </div>
-
-
-                                <div className="grid grid-cols-[1fr_1.4fr_1fr] items-center px-4 py-2.5 ">
-                                    <span className="text-sm font-semibold">
-                                        {analyzed?.whiteClassifications.best}
-                                    </span>
-
-                                    <span className="text-[14px] tracking-[0.12em] text-center font-semibold text-(--success)">
-                                        Best
-                                    </span>
-
-                                    <span className="text-sm font-semibold text-right">
-                                        {analyzed?.blackClassifications.best}
-                                    </span>
-                                </div>
-
-                                <div className="grid grid-cols-[1fr_1.4fr_1fr] items-center px-4 py-2.5">
-                                    <span className="text-sm font-semibold">
-                                        {analyzed?.whiteClassifications.precise}
-                                    </span>
-
-                                    <span className="text-[14px] tracking-[0.12em] text-center font-semibold text-teal-500">
-                                        Precise
-                                    </span>
-
-                                    <span className="text-sm font-semibold text-right">
-                                        {analyzed?.blackClassifications.precise}
-                                    </span>
-                                </div>
-
-                                <div className="grid grid-cols-[1fr_1.4fr_1fr] items-center px-4 py-2.5">
-                                    <span className="text-sm font-semibold">
-                                        {analyzed?.whiteClassifications.good}
-                                    </span>
-
-                                    <span className="text-[14px] tracking-[0.12em] text-center font-semibold text-(--text-secondary)">
-                                        Good
-                                    </span>
-
-                                    <span className="text-sm font-semibold text-right">
-                                        {analyzed?.blackClassifications.good}
-                                    </span>
-                                </div>
-
-                                <div className="grid grid-cols-[1fr_1.4fr_1fr] items-center px-4 py-2.5">
-                                    <span className="text-sm font-semibold">
-                                        {analyzed?.whiteClassifications.confusing}
-                                    </span>
-
-                                    <span className="text-[14px] tracking-[0.12em] text-center font-semibold text-(--warning)">
-                                        Confusing
-                                    </span>
-
-                                    <span className="text-sm font-semibold text-right">
-                                        {analyzed?.blackClassifications.confusing}
-                                    </span>
-                                </div>
-
-                                <div className="grid grid-cols-[1fr_1.4fr_1fr] items-center px-4 py-2.5">
-                                    <span className="text-sm font-semibold">
-                                        {analyzed?.whiteClassifications.incorrect}
-                                    </span>
-
-                                    <span className="text-[14px] tracking-[0.12em] text-center font-semibold text-orange-500">
-                                        Incorrect
-                                    </span>
-
-                                    <span className="text-sm font-semibold text-right">
-                                        {analyzed?.blackClassifications.incorrect}
-                                    </span>
-                                </div>
-
-                                <div className="grid grid-cols-[1fr_1.4fr_1fr] items-center px-4 py-2.5">
-                                    <span className="text-sm font-semibold">
-                                        {analyzed?.whiteClassifications.throw}
-                                    </span>
-
-                                    <span className="text-[14px] tracking-[0.12em] text-center font-semibold text-(--danger)">
-                                        Throw
-                                    </span>
-
-                                    <span className="text-sm font-semibold text-right">
-                                        {analyzed?.blackClassifications.throw}
-                                    </span>
-                                </div>
+                                {classificationRows.map(({ key, name, color }) => (
+                                    <div key={name} className="grid grid-cols-[1fr_1.4fr_1fr] items-center px-4 py-2.5">
+                                        <span className="text-sm font-semibold">{key ? analyzed?.whiteClassifications[key] : "--"}</span>
+                                        <span className={`text-[14px] tracking-[0.12em] text-center font-semibold ${color}`}>{name}</span>
+                                        <span className="text-sm font-semibold text-right">{key ? analyzed?.blackClassifications[key] : "--"}</span>
+                                    </div>
+                                ))}
 
                             </div>
                         </div>
@@ -466,7 +363,7 @@ export default function Review({ game, perspective, pfp_url, move }: { game: Gam
                             <div className="flex justify-between items-center">
                                 <div>
                                     <p className="uppercase text-xs tracking-wide text-(--text-secondary) font-medium">
-                                        Stockfish 18
+                                        Stockfish 19
                                     </p>
 
                                     <div className="flex items-end gap-2 mt-1">
@@ -474,7 +371,7 @@ export default function Review({ game, perspective, pfp_url, move }: { game: Gam
                                             --
                                         </p>
                                         <span className="text-xs text-(--text-muted) pb-1">
-                                            depth 18 / 22
+                                            depth {analyzed?.moveReviews[displayedMoveIndex - 1]?.depth ?? "--"}
                                         </span>
                                     </div>
                                 </div>

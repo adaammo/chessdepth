@@ -124,14 +124,14 @@ export interface OpeningExplorerMastersResponse {
   white: number;
 }
 
-export type MoveClassifications = "exceptional" | "best" | "precise" | "good" | "confusing" | "incorrect" | "throw"
+export type MoveClassifications = "exceptional" | "best" | "precise" | "imprecise" | "incorrect" | "throw"
 
 
 type ClassificationCounts = Record<MoveClassifications, number>;
 
 export type AnalyzedOutput = {
-    whiteAccuracy: number;
-    blackAccuracy: number;
+    whiteAccuracy: number | null;
+    blackAccuracy: number | null;
     whiteClassifications: ClassificationCounts;
     blackClassifications: ClassificationCounts;
     moveReviews: MoveReview[]
@@ -139,6 +139,7 @@ export type AnalyzedOutput = {
 
 export type EvaluateGameProps = {
   worker: Worker,
+  signal?: AbortSignal,
   history: Move[],
   setLoadingAnim: React.Dispatch<SetStateAction<string>>,
   onMoveChange: React.Dispatch<SetStateAction<{ fen: string, moveIndex: number } | null>>;
