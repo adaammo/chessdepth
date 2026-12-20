@@ -1,4 +1,6 @@
 import { OpeningStats, PlayerPayload } from "@/api/lib/types";
+import { Move } from "chess.js";
+import { SetStateAction } from "react";
 
 export type AnalyzeControllerResponse =
   {
@@ -132,4 +134,21 @@ export type AnalyzedOutput = {
     blackAccuracy: number;
     whiteClassifications: ClassificationCounts;
     blackClassifications: ClassificationCounts;
+    moveReviews: MoveReview[]
 };
+
+export type EvaluateGameProps = {
+  worker: Worker,
+  history: Move[],
+  setLoadingAnim: React.Dispatch<SetStateAction<string>>,
+  onMoveChange: React.Dispatch<SetStateAction<{ fen: string, moveIndex: number } | null>>;
+}
+
+export type MoveReview = {
+  index: number
+  color: "w" | "b"
+  san: string
+  classification: MoveClassifications | null;
+  bestMove: string | null;
+  depth: number;
+}

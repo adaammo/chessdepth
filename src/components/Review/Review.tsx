@@ -389,7 +389,7 @@ export default function Review({ game, perspective, pfp_url, move }: { game: Gam
                                         {analyzed?.whiteClassifications.precise}
                                     </span>
 
-                                    <span className="text-[14px] tracking-[0.12em] text-center font-semibold text-orange-500">
+                                    <span className="text-[14px] tracking-[0.12em] text-center font-semibold text-teal-500">
                                         Precise
                                     </span>
 
