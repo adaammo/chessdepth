@@ -52,7 +52,8 @@ export async function EvaluateGame({ worker, history, setLoadingAnim, onMoveChan
                 ? beforeAnalysis.topMoves[1] : undefined,
             after: afterScore,
             mover: move.color,
-            playedBestMove,
+            playedMove,
+            bestMove: beforeAnalysis.bestMove,
             terminal,
         });
         const counts = move.color === "w" ? whiteClassifications : blackClassifications;

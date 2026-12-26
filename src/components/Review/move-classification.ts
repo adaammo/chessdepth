@@ -17,7 +17,8 @@ type MoveClassificationInput = {
     second?: Candidate;
     after: EngineScore;
     mover: "w" | "b";
-    playedBestMove: boolean;
+    playedMove: string;
+    bestMove: string;
     terminal?: "checkmate" | "stalemate";
 };
 
@@ -70,26 +71,28 @@ function isExceptional({ before, second, after, mover }: MoveClassificationInput
 }
 
 export function classifyMove(input: MoveClassificationInput): MoveClassifications {
-    const { before, after, mover, playedBestMove, terminal } = input;
+    const { before, after, mover, playedMove, bestMove, terminal } = input;
+    // Require the exact UCI move (including promotion) to match both the final
+    // bestmove and rank-one PV. Conflicting or incomplete output cannot prove
+    // that the played move was the top engine choice.
+    const playedTopMove = before.rank === 1 &&
+        playedMove === bestMove && playedMove === before.moves[0];
     const beforeChance = moverChance(before.score, mover);
     const afterChance = moverChance(after, mover, true);
     const loss = Math.max(0, beforeChance - afterChance);
 
-    // Terminal board results take precedence over a noisy earlier search.
-    if (terminal === "checkmate") {
-        return playedBestMove && isExceptional(input) ? "exceptional" : "best";
-    }
-    if (terminal === "stalemate") {
-        return playedBestMove && loss <= LOSS_LIMITS.precise ? "best" : classifyLoss(loss);
+    // Throwing away a win by stalemate takes precedence over an earlier search.
+    if (terminal === "stalemate" && loss > LOSS_LIMITS.precise) {
+        return classifyLoss(loss);
     }
 
     // Losing a forced win to an opponent's forced mate is a complete reversal.
     if (before.score.type === "mate" && before.score.winner === mover &&
         after.type === "mate" && after.winner !== mover) return "throw";
 
-    // Honor the engine's actual choice despite differences between the two
-    // time-limited searches. Only that move can earn exceptional or best.
-    if (playedBestMove) return isExceptional(input) ? "exceptional" : "best";
+    // This is the only path to best or exceptional, including on checkmate.
+    // Equal evaluations, alternate mates and improved scores do not qualify.
+    if (playedTopMove) return isExceptional(input) ? "exceptional" : "best";
 
     // A newly allowed forced mate is at least incorrect. Reserve throw for a
     // substantial collapse; a position that was already lost cannot lose much

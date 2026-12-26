@@ -16,7 +16,7 @@ describe("move classification policy", () => {
             [-30, "good"], [-100, "confusing"], [-200, "incorrect"], [-400, "throw"],
         ] as const;
         for (const [playedEval, expected] of cases) {
-            expect(classifyMove({ before: candidate(cp(0)), after: cp(-playedEval), mover, playedBestMove: false }))
+            expect(classifyMove({ before: candidate(cp(0)), after: cp(-playedEval), mover, playedMove: "d2d4", bestMove: "e2e4" }))
                 .toBe(expected);
         }
     });
@@ -28,29 +28,29 @@ describe("move classification policy", () => {
         for (const [loss, expected] of [[limit - 0.000001, below], [limit + 0.000001, above]] as const) {
             const chance = 0.5 - loss;
             const playedEval = Math.log(chance / (1 - chance)) / 0.00368208;
-            expect(classifyMove({ before: candidate(cp(0)), after: cp(-playedEval), mover: "w", playedBestMove: false }))
+            expect(classifyMove({ before: candidate(cp(0)), after: cp(-playedEval), mover: "w", playedMove: "d2d4", bestMove: "e2e4" }))
                 .toBe(expected);
         }
     });
 
     it("honors the engine's best move despite follow-up search noise", () => {
-        expect(classifyMove({ before: candidate(cp(0)), after: cp(80), mover: "w", playedBestMove: true })).toBe("best");
+        expect(classifyMove({ before: candidate(cp(0)), after: cp(80), mover: "w", playedMove: "e2e4", bestMove: "e2e4" })).toBe("best");
     });
 
     it("does not call a tied alternative the engine's best move", () => {
-        expect(classifyMove({ before: candidate(cp(0)), after: cp(0), mover: "w", playedBestMove: false })).toBe("precise");
+        expect(classifyMove({ before: candidate(cp(0)), after: cp(0), mover: "w", playedMove: "d2d4", bestMove: "e2e4" })).toBe("precise");
     });
 
     it.each([
         [1000, 700, "good"], [-700, -1000, "good"], [300, 0, "throw"], [0, -300, "throw"],
     ] as const)("accounts for the position when %s becomes %s", (before, after, expected) => {
-        expect(classifyMove({ before: candidate(cp(before)), after: cp(-after), mover: "w", playedBestMove: false })).toBe(expected);
+        expect(classifyMove({ before: candidate(cp(before)), after: cp(-after), mover: "w", playedMove: "d2d4", bestMove: "e2e4" })).toBe(expected);
     });
 
     it.each(["w", "b"] as const)("reserves exceptional for a commanding best move by %s", (mover) => {
         expect(classifyMove({
             before: candidate(cp(300)), second: candidate(cp(0), { rank: 2, moves: ["d2d4"] }),
-            after: cp(-300), mover, playedBestMove: true,
+            after: cp(-300), mover, playedMove: "e2e4", bestMove: "e2e4",
         })).toBe("exceptional");
     });
 
@@ -64,7 +64,7 @@ describe("move classification policy", () => {
     ])("does not inflate losing, equal, decided, or unconfirmed advantages", (before, second, after) => {
         expect(classifyMove({
             before: candidate(before), second: candidate(second, { rank: 2, moves: ["d2d4"] }),
-            after, mover: "w", playedBestMove: true,
+            after, mover: "w", playedMove: "e2e4", bestMove: "e2e4",
         })).toBe("best");
     });
 
@@ -74,28 +74,28 @@ describe("move classification policy", () => {
         candidate(cp(0), { rank: 2, moves: ["d2d4"], bound: "upperbound" }),
         candidate(cp(0), { rank: 2, moves: ["e2e4"] }),
     ])("requires a distinct exact same-depth alternative for exceptional", (second) => {
-        expect(classifyMove({ before: candidate(cp(300)), second, after: cp(-300), mover: "w", playedBestMove: true })).toBe("best");
+        expect(classifyMove({ before: candidate(cp(300)), second, after: cp(-300), mover: "w", playedMove: "e2e4", bestMove: "e2e4" })).toBe("best");
     });
 
     it("rejects a bounded principal variation for exceptional", () => {
         expect(classifyMove({
             before: candidate(cp(300), { bound: "lowerbound" }),
             second: candidate(cp(0), { rank: 2, moves: ["d2d4"] }),
-            after: cp(-300), mover: "w", playedBestMove: true,
+            after: cp(-300), mover: "w", playedMove: "e2e4", bestMove: "e2e4",
         })).toBe("best");
     });
 
     it("can recognize a uniquely winning mating line", () => {
         expect(classifyMove({
             before: candidate(mate("w")), second: candidate(cp(0), { rank: 2, moves: ["d2d4"] }),
-            after: mate("w", -2), mover: "w", playedBestMove: true,
+            after: mate("w", -2), mover: "w", playedMove: "e2e4", bestMove: "e2e4",
         })).toBe("exceptional");
     });
 
     it("does not award exceptional to a non-best move", () => {
         expect(classifyMove({
             before: candidate(cp(300)), second: candidate(cp(0), { rank: 2, moves: ["d2d4"] }),
-            after: cp(-300), mover: "w", playedBestMove: false,
+            after: cp(-300), mover: "w", playedMove: "d2d4", bestMove: "e2e4",
         })).toBe("precise");
     });
 
@@ -118,12 +118,43 @@ describe("move classification policy", () => {
             [mate(opponent), cp(200), "precise"],
         ];
         for (const [before, after, expected] of cases) {
-            expect(classifyMove({ before: candidate(before), after, mover, playedBestMove: false })).toBe(expected);
+            expect(classifyMove({ before: candidate(before), after, mover, playedMove: "d2d4", bestMove: "e2e4" })).toBe(expected);
         }
     });
 
     it("does not hide a forced-mate reversal behind best move matching", () => {
-        expect(classifyMove({ before: candidate(mate("w")), after: mate("b"), mover: "w", playedBestMove: true })).toBe("throw");
+        expect(classifyMove({ before: candidate(mate("w")), after: mate("b"), mover: "w", playedMove: "e2e4", bestMove: "e2e4" })).toBe("throw");
+    });
+
+    it.each(["w", "b"] as const)("requires an exact top-move match for every best or exceptional label for %s", (mover) => {
+        const opponent = mover === "w" ? "b" : "w";
+        const scores = [cp(-500), cp(0), cp(300), mate(mover), mate(opponent)];
+        for (const score of scores) {
+            for (const after of scores) {
+                for (const terminal of [undefined, "checkmate", "stalemate"] as const) {
+                    const classification = classifyMove({
+                        before: candidate(score), second: candidate(cp(-500), { rank: 2, moves: ["d2d4"] }),
+                        after, mover, playedMove: "d2d4", bestMove: "e2e4", terminal,
+                    });
+                    expect(classification).not.toBe("best");
+                    expect(classification).not.toBe("exceptional");
+                }
+            }
+        }
+    });
+
+    it.each([
+        { rank: 2 },
+        { moves: [] },
+        { moves: ["d2d4"] },
+    ])("does not trust a bestmove match without a matching rank-one PV: %j", (overrides) => {
+        expect(classifyMove({ before: candidate(cp(300), overrides), after: cp(-300),
+            mover: "w", playedMove: "e2e4", bestMove: "e2e4" })).toBe("precise");
+    });
+
+    it("does not trust a matching PV when the final bestmove selects another move", () => {
+        expect(classifyMove({ before: candidate(cp(300)), after: cp(-300),
+            mover: "w", playedMove: "e2e4", bestMove: "d2d4" })).toBe("precise");
     });
 });
 
@@ -220,12 +251,50 @@ describe("EvaluateGame classification integration", () => {
         expect(output.moveReviews[0].classification).toBe("best");
     });
 
-    it("does not infer exceptional when the final bestmove disagrees with the PV", async () => {
+    it("does not infer best or exceptional when the final bestmove disagrees with the PV", async () => {
         const { output } = await review([
             ["info depth 16 multipv 1 score cp 400 pv d2d4", "info depth 16 multipv 2 score cp 0 pv e2e4", "bestmove e2e4"],
             position("cp -400", "e7e5"),
         ]);
+        expect(output.moveReviews[0].classification).toBe("precise");
+        expect(output.whiteClassifications.best).toBe(0);
+        expect(output.whiteClassifications.exceptional).toBe(0);
+    });
+
+    it("does not award best when only a lower-ranked PV is available", async () => {
+        const { output } = await review([
+            ["info depth 16 multipv 2 score cp 0 pv e2e4", "bestmove e2e4"],
+            position("cp 0", "e7e5"),
+        ]);
+        expect(output.moveReviews[0].classification).toBe("precise");
+        expect(output.whiteClassifications.best).toBe(0);
+    });
+
+    it.each(["cp 0", "cp -30"])("does not promote a tied or improved alternative to best: %s", async (after) => {
+        const { output } = await review([
+            position("cp 0", "d2d4", ["info depth 16 multipv 2 score cp 0 pv e2e4"]),
+            position(after, "e7e5"),
+        ]);
+        expect(output.moveReviews[0]).toMatchObject({ san: "e2e4", bestMove: "d2d4", classification: "precise" });
+        expect(output.whiteClassifications.best).toBe(0);
+    });
+
+    it("matches the first-ranked PV even when MultiPV lines arrive out of order", async () => {
+        const { output } = await review([
+            ["info depth 16 multipv 2 score cp 0 pv d2d4", "info depth 16 multipv 1 score cp 0 pv e2e4", "bestmove e2e4"],
+            position("cp 0", "e7e5"),
+        ]);
         expect(output.moveReviews[0].classification).toBe("best");
+        expect(output.whiteClassifications.best).toBe(1);
+    });
+
+    it("does not mistake a ponder move for the top engine move", async () => {
+        const { output } = await review([
+            ["info depth 16 multipv 1 score cp 0 pv d2d4", "bestmove d2d4 ponder e2e4"],
+            position("cp 0", "e7e5"),
+        ]);
+        expect(output.moveReviews[0].classification).toBe("precise");
+        expect(output.whiteClassifications.best).toBe(0);
     });
 
     it("records a checkmating move and advances the final review frame", async () => {
@@ -237,6 +306,17 @@ describe("EvaluateGame classification integration", () => {
         expect(output.moveReviews[0].classification).toBe("best");
         expect(output.whiteClassifications.best).toBe(1);
         expect(onMoveChange).toHaveBeenLastCalledWith({ fen: board.fen(), moveIndex: 1 });
+    });
+
+    it("does not award best to a different checkmating move", async () => {
+        const { output, board } = await review([
+            position("mate 1", "f7g7"), ["info depth 0 score mate 0", "bestmove (none)"],
+        ], ["Qf8#"], "7k/5Q2/6K1/8/8/8/8/8 w - - 0 1");
+        expect(board.isCheckmate()).toBe(true);
+        expect(output.moveReviews[0]).toMatchObject({ san: "f7f8", bestMove: "f7g7", classification: "precise" });
+        expect(output.whiteClassifications.best).toBe(0);
+        expect(output.whiteClassifications.precise).toBe(1);
+        expect(output.whiteAccuracy).toBe(100);
     });
 
     it("counts stalemating away a forced win as a throw even if bestmove matched", async () => {
@@ -258,6 +338,13 @@ describe("EvaluateGame classification integration", () => {
         const { output } = await review([position("cp 500", "a7a8n"), position("cp -500", "h8h7")],
             ["a8=N"], "7k/P7/8/8/8/8/8/7K w - - 0 1");
         expect(output.moveReviews[0]).toMatchObject({ san: "a7a8n", bestMove: "a7a8n", classification: "best" });
+    });
+
+    it("does not award best for a different promotion on the same squares", async () => {
+        const { output } = await review([position("cp 500", "a7a8q"), position("cp -500", "h8h7")],
+            ["a8=N"], "7k/P7/8/8/8/8/8/7K w - - 0 1");
+        expect(output.moveReviews[0]).toMatchObject({ san: "a7a8n", bestMove: "a7a8q", classification: "precise" });
+        expect(output.whiteClassifications.best).toBe(0);
     });
 
     it("counts each white and black move once in the same category as its review", async () => {
