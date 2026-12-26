@@ -23,9 +23,16 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: api/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            api/package-lock.json
 
-      - name: Install dependencies
+      # Review tests import frontend code and its existing chess.js dependency.
+      - name: Install frontend dependencies
+        working-directory: .
+        run: npm ci
+
+      - name: Install API dependencies
         run: npm ci
 
       - name: Run tests

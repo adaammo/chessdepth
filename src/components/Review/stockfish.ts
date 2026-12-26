@@ -1,12 +1,7 @@
-import { AnalyzeGame } from "@/api/lib/types";
-import { AnalyzedOutput, EvaluateGameProps, MoveClassifications, MoveReview } from "@/src/lib/services/types";
-import { Move } from "chess.js";
-import { SetStateAction } from "react";
-/**
- * 
- * @file The entire stockfish evaluation algorithm
- * 
- */
+import type { AnalyzedOutput, EvaluateGameProps, MoveClassifications, MoveReview } from "@/src/lib/services/types";
+import { Chess } from "chess.js";
+import { classifyMove, type Candidate, type EngineScore } from "./move-classification";
+
 export function createStockfishWorker() {
     const worker = new Worker(
         "/stockfish/stockfish-19-single.js"
@@ -16,37 +11,16 @@ export function createStockfishWorker() {
     return worker;
 }
 
-
-
+function emptyClassifications(): Record<MoveClassifications, number> {
+    return { exceptional: 0, best: 0, precise: 0, good: 0, confusing: 0, incorrect: 0, throw: 0 };
+}
 
 export async function EvaluateGame({ worker, history, setLoadingAnim, onMoveChange }: EvaluateGameProps): Promise<AnalyzedOutput | null> {
     const whiteAccuracies = []
     const blackAccuracies = [];
     const moveReviews: MoveReview[] = []
-    // let whiteInhumaneMoves = 0;
-    // let blackInhumaneMoves = 0;
-
-    let whiteExceptionalMoves = 0;
-    let blackExceptionalMoves = 0;
-
-    let whiteBestMoves = 0;
-    let blackBestMoves = 0;
-
-    let whitePreciceMoves = 0;
-    let blackPreciceMoves = 0;
-
-
-    let whiteGoodMoves = 0;
-    let blackGoodMoves = 0;
-
-    let whiteConfusingMoves = 0;
-    let blackConfusingMoves = 0;
-
-    let whiteIncorrectMoves = 0;
-    let blackIncorrectMoves = 0;
-
-    let whiteThrowMoves = 0;
-    let blackThrowMoves = 0;
+    const whiteClassifications = emptyClassifications();
+    const blackClassifications = emptyClassifications();
 
     if (history.length === 0) {
         return null;
@@ -59,6 +33,40 @@ export async function EvaluateGame({ worker, history, setLoadingAnim, onMoveChan
     for (const [index, move] of history.entries()) {
         setLoadingAnim(move.after)
         const afterAnalysis = await analyzePosition(worker, move.after);
+        const beforeScore = beforeAnalysis.topMoves[0].score;
+        const playedMove = `${move.from}${move.to}${move.promotion ?? ""}`;
+        const playedBestMove = playedMove === beforeAnalysis.bestMove;
+        const terminal = afterAnalysis.gameEnded
+            ? new Chess(move.after).isCheckmate() ? "checkmate" : "stalemate"
+            : undefined;
+        // Stockfish has no PV after mate/stalemate. Use the board result only
+        // for classification; preserve the existing terminal accuracy below.
+        const afterScore: EngineScore = terminal
+            ? terminal === "checkmate"
+                ? { type: "mate", winner: move.color, value: 0 }
+                : { type: "cp", value: 0 }
+            : afterAnalysis.topMoves[0].score;
+        const classification = classifyMove({
+            before: beforeAnalysis.topMoves[0],
+            second: beforeAnalysis.topMoves[0].moves[0] === beforeAnalysis.bestMove
+                ? beforeAnalysis.topMoves[1] : undefined,
+            after: afterScore,
+            mover: move.color,
+            playedMove,
+            bestMove: beforeAnalysis.bestMove,
+            terminal,
+        });
+        const counts = move.color === "w" ? whiteClassifications : blackClassifications;
+        counts[classification] += 1;
+        moveReviews.push({
+            index,
+            san: playedMove,
+            color: move.color,
+            classification,
+            bestMove: beforeAnalysis.bestMove,
+            depth: afterAnalysis.topMoves[0]?.depth ?? beforeAnalysis.topMoves[0].depth,
+        });
+
         if (afterAnalysis.gameEnded) {
             const accuracy = 100;
             if (move.color === "w") {
@@ -67,327 +75,46 @@ export async function EvaluateGame({ worker, history, setLoadingAnim, onMoveChan
             else {
                 blackAccuracies.push(accuracy);
             }
+            onMoveChange({ fen: move.after, moveIndex: index + 1 });
             break;
         }
-        const beforeScore = beforeAnalysis.topMoves[0].score
-        const afterScore = afterAnalysis.topMoves[0].score
         const moveAnalysis = calculateMove(beforeScore, afterScore);
-        const playedMove = `${move.from}${move.to}${move.promotion ?? ""}`;
-        const playedBestMove = playedMove === beforeAnalysis.bestMove;
 
+        // Accuracy formulas, score inputs, and aggregation are unchanged.
         if (moveAnalysis === "cp->cp") {
-
-            const beforeChance = winProbability(beforeScore.value);
-            const afterChance = winProbability(-afterScore.value);
-            const loss = Math.max(0, beforeChance - afterChance);
-
             const bestEval = beforeScore.value;
             const playedEval = -afterScore.value;
             const centipawnLoss = Math.max(0, bestEval - playedEval);
-
             const accuracy = moveAccuracy(centipawnLoss);
-
-            // mini helper inside no need to seperate
-            function outcome(cp: number) {
-                if (cp >= 200) return "winning";
-                if (cp <= -200) return "losing";
-                return "equal";
-            }
-
-            const best = beforeAnalysis.topMoves[0];
-            const second = beforeAnalysis.topMoves[1];
-            let isExceptional = false;
-
-            if (playedBestMove &&
-                best?.score.type === "cp" &&
-                second?.score.type === "cp") {
-                const gap = best.score.value - second.score.value;
-
-                const changesOutcome = outcome(best.score.value) !== outcome(second.score.value);
-
-                // Now a exceptions = great (chess.com) is >= 2 1/2 pawns, isnt the same as the second score, and isnt dominant
-                isExceptional =
-                    best.score.value < 700 &&
-                    (gap >= 350 || (gap >= 250 && changesOutcome));
-            }
-            let classification: MoveClassifications | null = null
-            if (isExceptional) {
-                if (move.color === "w") {
-                    whiteExceptionalMoves += 1
-                }
-                else {
-                    blackExceptionalMoves += 1
-                }
-                classification = "exceptional"
-            }
-            else {
-                // bets possible eval score
-                // what the user instead did
-                const moveJustification =
-                    resolveMoveJustification(loss, playedBestMove);
-                switch (moveJustification) {
-                    case "best": {
-                        if (move.color === "w") {
-                            whiteBestMoves += 1;
-                        } else {
-                            blackBestMoves += 1;
-                        }
-                        classification = "best"
-                        break;
-                    }
-
-                    case "precise": {
-                        if (move.color === "w") {
-                            whitePreciceMoves += 1;
-                        } else {
-                            blackPreciceMoves += 1;
-                        }
-                        classification = "precise"
-                        break;
-                    }
-
-                    case "good": {
-                        if (move.color === "w") {
-                            whiteGoodMoves += 1;
-                        } else {
-                            blackGoodMoves += 1;
-                        }
-                        classification = "good"
-                        break;
-                    }
-
-                    case "confusing": {
-                        if (move.color === "w") {
-                            whiteConfusingMoves += 1;
-                        } else {
-                            blackConfusingMoves += 1;
-                        }
-                        classification = "confusing"
-                        break;
-                    }
-
-                    case "incorrect": {
-                        if (move.color === "w") {
-                            whiteIncorrectMoves += 1;
-                        } else {
-                            blackIncorrectMoves += 1;
-                        }
-                        classification = "incorrect"
-                        break;
-                    }
-
-                    case "throw": {
-                        if (move.color === "w") {
-                            whiteThrowMoves += 1;
-                        } else {
-                            blackThrowMoves += 1;
-                        }
-                        classification = "throw"
-                        break;
-                    }
-                }
-            }
             if (move.color === "w") {
                 whiteAccuracies.push(accuracy);
             }
             else {
                 blackAccuracies.push(accuracy);
             }
-            moveReviews.push({
-                index,
-                san: `${move.from}${move.to}${move.promotion ?? ""}`,
-                color: move.color,
-                classification,
-                bestMove: beforeAnalysis.bestMove,
-                depth: afterAnalysis.topMoves[0].depth
-            })
-            console.table({
-                move: move.san,
-                bestMove: beforeAnalysis.bestMove,
-                bestCp: bestEval,
-                playedCp: playedEval,
-                lossPercent: (loss * 100).toFixed(2),
-                classification: resolveMoveJustification(
-                  loss,
-                  playedBestMove
-                ),
-              });
         }
         else if (moveAnalysis === "cp->mate") {
-            let classification: MoveClassifications | null = null
             if (afterScore.type === "mate") {
-
-
                 const beforeChance = winProbability(beforeScore.value);
                 const afterChance = afterScore.winner === move.color ? 1 : 0;
-
                 const loss = Math.max(0, beforeChance - afterChance);
-
                 const accuracy = playedBestMove
                     ? 100
                     : 100 * Math.exp(-loss / 0.1);
-
                 if (move.color === "w") {
                     whiteAccuracies.push(accuracy);
                 }
                 else {
                     blackAccuracies.push(accuracy);
                 }
-                const moveJustification = resolveMoveJustification(loss, playedBestMove);
-                switch (moveJustification) {
-                    case "best": {
-                        if (move.color === "w") {
-                            whiteBestMoves += 1;
-                        } else {
-                            blackBestMoves += 1;
-                        }
-                        classification = "best"
-                        break;
-                    }
-
-                    case "precise": {
-                        if (move.color === "w") {
-                            whitePreciceMoves += 1;
-                        } else {
-                            blackPreciceMoves += 1;
-                        }
-                        classification = "precise"
-                        break;
-                    }
-
-                    case "good": {
-                        if (move.color === "w") {
-                            whiteGoodMoves += 1;
-                        } else {
-                            blackGoodMoves += 1;
-                        }
-                        classification = "good"
-                        break;
-                    }
-
-                    case "confusing": {
-                        if (move.color === "w") {
-                            whiteConfusingMoves += 1;
-                        } else {
-                            blackConfusingMoves += 1;
-                        }
-                        classification = "confusing"
-                        break;
-                    }
-
-                    case "incorrect": {
-                        if (move.color === "w") {
-                            whiteIncorrectMoves += 1;
-                        } else {
-                            blackIncorrectMoves += 1;
-                        }
-                        classification = "incorrect"
-                        break;
-                    }
-
-                    case "throw": {
-                        if (move.color === "w") {
-                            whiteThrowMoves += 1;
-                        } else {
-                            blackThrowMoves += 1;
-                        }
-                        classification = "throw"
-                        break;
-                    }
-                }
             }
-            moveReviews.push({
-                index,
-                san: `${move.from}${move.to}${move.promotion ?? ""}`,
-                color: move.color,
-                classification,
-                bestMove: beforeAnalysis.bestMove,
-                depth: afterAnalysis.topMoves[0].depth
-            })
         }
-
         else if (moveAnalysis === "mate->cp") {
-            // THIS IS LOGICAL. A mate->cp only works if one side misses the mate. The idea is if they blundered so bad the game swaps it needs
-            // To know that.
-            let classification: MoveClassifications | null = null
             if (beforeScore.type === "mate" && afterScore.type === "cp") {
                 const whoHadMate = beforeScore.winner;
-
-                const afterCenti = normalizeEval(
-                    afterScore.value,
-                    move.after
-                );
-                const moverEval =
-                    move.color === "w"
-                        ? afterCenti
-                        : -afterCenti;
+                const afterCenti = normalizeEval(afterScore.value, move.after);
+                const moverEval = move.color === "w" ? afterCenti : -afterCenti;
                 if (whoHadMate === move.color) {
-                    // The mover lost their own mating sequence.
-                    const moveJustification =
-                        resolveLostMateJustification(moverEval);
-
-                    // Record classification and accuracy here.
-                    switch (moveJustification) {
-                        case "best": {
-                            if (move.color === "w") {
-                                whiteBestMoves += 1;
-                            } else {
-                                blackBestMoves += 1;
-                            }
-                            classification = "best"
-                            break;
-                        }
-
-                        case "precise": {
-                            if (move.color === "w") {
-                                whitePreciceMoves += 1;
-                            } else {
-                                blackPreciceMoves += 1;
-                            }
-                            classification = "precise"
-                            break;
-                        }
-
-                        case "good": {
-                            if (move.color === "w") {
-                                whiteGoodMoves += 1;
-                            } else {
-                                blackGoodMoves += 1;
-                            }
-                            classification = "good"
-                            break;
-                        }
-
-                        case "confusing": {
-                            if (move.color === "w") {
-                                whiteConfusingMoves += 1;
-                            } else {
-                                blackConfusingMoves += 1;
-                            }
-                            classification = "confusing"
-                            break;
-                        }
-
-                        case "incorrect": {
-                            if (move.color === "w") {
-                                whiteIncorrectMoves += 1;
-                            } else {
-                                blackIncorrectMoves += 1;
-                            }
-                            classification = "incorrect"
-                            break;
-                        }
-
-                        case "throw": {
-                            if (move.color === "w") {
-                                whiteThrowMoves += 1;
-                            } else {
-                                blackThrowMoves += 1;
-                            }
-                            classification = "throw"
-                            break;
-                        }
-                    }
                     const accuracy = lostMateAccuracy(moverEval);
                     if (move.color === "w") {
                         whiteAccuracies.push(accuracy);
@@ -397,25 +124,12 @@ export async function EvaluateGame({ worker, history, setLoadingAnim, onMoveChan
                     }
                 }
             }
-            moveReviews.push({
-                index,
-                san: `${move.from}${move.to}${move.promotion ?? ""}`,
-                color: move.color,
-                classification,
-                bestMove: beforeAnalysis.bestMove,
-                depth: afterAnalysis.topMoves[0].depth
-            })
         }
-
         else if (moveAnalysis === "mate->mate") {
-            if (
-                beforeScore.type === "mate" &&
-                afterScore.type === "mate"
-            ) {
+            if (beforeScore.type === "mate" && afterScore.type === "mate") {
                 const beforeWinner = beforeScore.winner;
                 const afterWinner = afterScore.winner;
                 let accuracy: number;
-
                 if (beforeWinner === move.color) {
                     accuracy = 100;
                 }
@@ -424,79 +138,11 @@ export async function EvaluateGame({ worker, history, setLoadingAnim, onMoveChan
                     const afterMate = Math.abs(afterScore.value);
                     accuracy = mateDefenseAccuracy(Math.max(0, beforeMate - afterMate))
                 }
-                const beforeChance = beforeScore.value
-                const afterChance = afterScore.value
-                const loss = Math.max(0, beforeChance - afterChance)
-                const classification = resolveMoveJustification(loss, playedBestMove);
-
-                switch (classification) {
-                    case "best": {
-                        if (move.color === "w") {
-                            whiteBestMoves += 1;
-                        } else {
-                            blackBestMoves += 1;
-                        }
-                        break;
-                    }
-
-                    case "precise": {
-                        if (move.color === "w") {
-                            whitePreciceMoves += 1;
-                        } else {
-                            blackPreciceMoves += 1;
-                        }
-                        break;
-                    }
-
-                    case "good": {
-                        if (move.color === "w") {
-                            whiteGoodMoves += 1;
-                        } else {
-                            blackGoodMoves += 1;
-                        }
-                        break;
-                    }
-
-                    case "confusing": {
-                        if (move.color === "w") {
-                            whiteConfusingMoves += 1;
-                        } else {
-                            blackConfusingMoves += 1;
-                        }
-                        break;
-                    }
-
-                    case "incorrect": {
-                        if (move.color === "w") {
-                            whiteIncorrectMoves += 1;
-                        } else {
-                            blackIncorrectMoves += 1;
-                        }
-                        break;
-                    }
-
-                    case "throw": {
-                        if (move.color === "w") {
-                            whiteThrowMoves += 1;
-                        } else {
-                            blackThrowMoves += 1;
-                        }
-                        break;
-                    }
-                }
                 if (move.color === "w" && beforeWinner == afterWinner) {
                     whiteAccuracies.push(accuracy);
                 } else if (move.color === "b" && beforeWinner == afterWinner) {
                     blackAccuracies.push(accuracy);
                 }
-                moveReviews.push({
-                    index,
-                    san: `${move.from}${move.to}${move.promotion ?? ""}`,
-                    color: move.color,
-                    classification,
-                    bestMove: beforeAnalysis.bestMove,
-                    depth: afterAnalysis.topMoves[0].depth
-                })
             }
         }
 
@@ -508,28 +154,11 @@ export async function EvaluateGame({ worker, history, setLoadingAnim, onMoveChan
     }
     const whiteAccuracy = gameAccuracy(whiteAccuracies)
     const blackAccuracy = gameAccuracy(blackAccuracies)
-    console.log(moveReviews)
     return {
         whiteAccuracy,
         blackAccuracy,
-        whiteClassifications: {
-            exceptional: whiteExceptionalMoves,
-            precise: whitePreciceMoves,
-            best: whiteBestMoves,
-            good: whiteGoodMoves,
-            confusing: whiteConfusingMoves,
-            incorrect: whiteIncorrectMoves,
-            throw: whiteThrowMoves,
-        },
-        blackClassifications: {
-            exceptional: blackExceptionalMoves,
-            precise: blackPreciceMoves,
-            best: blackBestMoves,
-            good: blackGoodMoves,
-            confusing: blackConfusingMoves,
-            incorrect: blackIncorrectMoves,
-            throw: blackThrowMoves,
-        },
+        whiteClassifications,
+        blackClassifications,
         moveReviews
     }
 }
@@ -540,17 +169,6 @@ function mateDefenseAccuracy(distanceLost: number) {
 function moveAccuracy(centipawn: number) {
     return 100 * Math.exp(-centipawn / 400);
 }
-type EngineScore =
-    | {
-        type: "cp";
-        value: number;
-    }
-    | {
-        type: "mate";
-        winner: "w" | "b";
-        value: number
-    };
-
 function calculateMove(before: EngineScore, after: EngineScore):
     "cp->cp" | "cp->mate" | "mate->cp" | "mate->mate" {
     // cp -> cp
@@ -578,12 +196,6 @@ function calculateMove(before: EngineScore, after: EngineScore):
     return "mate->mate";
 }
 
-type Candidate = {
-    rank: number;
-    score: EngineScore
-    moves: string[];
-    depth: number
-};
 type PositionAnalysis = {
     bestMove: string;
     topMoves: Candidate[];
@@ -638,6 +250,8 @@ function parseMultiPv(line: string, fen: string): Candidate | null {
                 winner: getMateWinner(Number(mate![1]), fen)
             },
         depth: Number(depthMatch[1]),
+        bound: line.includes(" lowerbound") ? "lowerbound"
+            : line.includes(" upperbound") ? "upperbound" : undefined,
         moves: pv[1].split(" "),
     };
 }
@@ -682,46 +296,8 @@ function gameAccuracy(accuracies: number[]): number {
     return Number(Math.max(0, average - penalty).toFixed(2));
 }
 
-function resolveLostMateJustification(
-    moverEval: number
-): MoveClassifications | null {
-    if (moverEval <= 0) {
-        return "throw";
-    }
-
-    if (moverEval <= 500) {
-        return "incorrect";
-    }
-
-    if (moverEval <= 900) {
-        return "confusing";
-    }
-
-    if (moverEval <= 1500) {
-        return null;
-    }
-
-    return "good";
-}
 // This is very specific for the formula. This is mainly from surfing lichess open source contributions and this is the number fine tuned to fit
 // Win probability.
 function winProbability(cp: number): number {
     return 1 / (1 + Math.exp(-0.00368208 * cp));
-}
-
-
-function resolveMoveJustification(
-    loss: number,
-    playedBestMove: boolean
-): | "best" | "exceptional" | "precise" | "good" | "confusing" | "incorrect" | "throw" | null {
-    if (playedBestMove) {
-        return "best"
-    }
-
-    if (loss <= 0.01) return "precise";
-    if (loss <= 0.03) return "good";
-    if (loss <= 0.15) return "confusing";
-    if (loss <= 0.30) return "incorrect";
-
-    return "throw";
 }
