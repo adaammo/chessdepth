@@ -142,33 +142,3 @@ deep-analysis certainty or empirical calibration against a game corpus.
 
 UCI reference: [Stockfish output formatting](https://github.com/official-stockfish/Stockfish/blob/master/src/uci.cpp)
 and the [UCI protocol specification](https://github.com/echecsjs/uci/blob/main/SPEC.md).
-
-## CI failure follow-up
-
-The first push and PR checks failed after the local validation above. That local
-run was insufficient: both packages were installed locally, but the GitHub
-workflow installed only `api/package-lock.json`. The new frontend integration
-suite imports `chess.js`, which is an existing root-package dependency. In a
-clean checkout the suite failed to load with `Cannot find package 'chess.js'`.
-The 15 existing tests passed; none of the 61 new tests ran in that setup.
-
-The fix and its rationale are:
-
-1. Reproduce the original workflow in an isolated checkout of commit `24bde18`,
-   with no root `node_modules` or local environment files. An API-only `npm ci`
-   reproduces one failed suite and 15 passing tests.
-2. Install the existing root lockfile before the API lockfile in CI. Override
-   `working-directory` to `.` for the frontend install because the workflow's
-   default directory is `./api`. No dependency or lockfile is added or changed.
-3. Include both lockfiles in the setup-node npm cache key so either package's
-   locked dependencies participate in cache invalidation. Both installs still
-   use `npm ci`; the cache does not replace installation.
-4. Preserve every test and assertion. This is an environment setup correction,
-   not a stale test or a reason to remove, skip, or weaken coverage. Classification,
-   accuracy, engine settings, and API production code are unchanged by the fix.
-5. Run both locked installs and the complete suite in the same isolated checkout.
-   All four suites and all 76 tests pass without local environment files. This
-   includes all 61 new tests and all 15 existing tests.
-
-The PR was closed by the user after the failed check and is left closed during
-this follow-up. The correction is limited to the CI workflow and this record.
